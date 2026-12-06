@@ -1,0 +1,15 @@
+# Fixed Khmer test questions for scripts/eval_khmer.py
+# One question per line. Lines starting with # are ignored.
+# Edit freely, but keep the same list when comparing models or prompts.
+
+តើ Python ជាអ្វី? ហើយហេតុអ្វីបានជាវាពេញនិយម?
+តើ list និង tuple ក្នុង Python ខុសគ្នាដូចម្តេច?
+តើ Large Language Model (LLM) ជាអ្វី?
+តើ prompt engineering ជួយអ្វីខ្លះពេលប្រើ LLM?
+តើ neural network រៀនដោយរបៀបណា?
+តើ activation function មានតួនាទីអ្វីនៅក្នុង neural network?
+តើកត្តាអ្វីខ្លះដែលប៉ះពាល់ដល់ទិន្នផលដំណាំ?
+តើតារាងវាយតម្លៃនិស្សិតចុះកម្មសិក្សា វាយតម្លៃលើចំណុចអ្វីខ្លះ?
+តើស្ថាប័នត្រូវបំពេញព័ត៌មានអ្វីខ្លះអំពីនិស្សិត?
+# Not in the documents: the right answer is "I don't know".
+តើប្រជាជនកម្ពុជាមានចំនួនប៉ុន្មាននាក់នៅឆ្នាំ ២០៥០?

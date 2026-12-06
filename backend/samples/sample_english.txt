@@ -1,0 +1,7 @@
+Retrieval-Augmented Generation
+
+Retrieval-Augmented Generation (RAG) is a technique that lets a language model answer questions using your own documents. Instead of relying only on what the model memorized during training, the app first searches your documents for relevant passages, then gives those passages to the model together with the question.
+
+A RAG pipeline has two halves. The indexing half runs when you upload a file: load the text, split it into chunks, turn each chunk into an embedding vector, and store the vectors in a database. The query half runs when you ask a question: embed the question, find the most similar chunks, and ask the model to answer using only those chunks.
+
+Why split documents into chunks? Embedding models have a maximum input length, and a small focused chunk produces a more precise vector than a whole book. Chunks that are too small lose context, while chunks that are too large mix several topics together. A size of a few hundred to a thousand characters is a common starting point.

@@ -1,0 +1,198 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens: warm cream neutrals + the soft gold of the Romdoul flower
+ * (ផ្ការំដួល, Cambodia's national flower) as the brand colour.
+ *   --brand        petal gold, for filled buttons/logo (dark text on top)
+ *   --accent       deeper gold for TEXT and icons, readable on light/dark bg
+ *
+ * Theme: follows the device by default; Settings can force light or dark
+ * via <html data-theme="light|dark">.
+ *
+ * Fonts: Latin text uses the system UI font; Khmer characters fall through
+ * to a Khmer font. Install one if Khmer shows as boxes:
+ *   Arch:   sudo pacman -S noto-fonts      Ubuntu: sudo apt install fonts-noto-core
+ */
+:root {
+  --bg: #fbfaf5;
+  --sidebar: #f4f1e6;
+  --surface: #ffffff;
+  --hover: #ece7d6;
+  --border: #e4dfcd;
+  --text: #211e16;
+  --muted: #6c675a;
+  --faint: #9b9585;
+  --brand: #e8bb3f;
+  --brand-hover: #dcab2b;
+  --on-brand: #2a2006;
+  --accent: #8a6410;
+  --accent-soft: #fbefc9;
+  --user-bubble: #f1ecdc;
+  --petal: #f0c84f;
+  --petal-inner: #fbe8a6;
+  --petal-edge: #b98b1c;
+  --petal-center: #8a6410;
+  --danger: #b4372b;
+  --danger-soft: #fbe9e6;
+  --ok: #2f7d4f;
+  --ok-soft: #e3f2e8;
+  --warn: #8a6410;
+  --warn-soft: #fbefc9;
+  --code-keyword: #9b2393;
+  --code-string: #3a7d3a;
+  --code-number: #8a5a00;
+  --code-comment: #8a8578;
+  --code-function: #2f63d6;
+  --code-builtin: #8a6400;
+  --code-literal: #0f6f9c;
+  --code-variable: #c0392b;
+  --code-meta: #6b6658;
+  color-scheme: light;
+}
+
+/* Dark tokens: used when the device is dark (unless forced light) ... */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #23221e;
+    --sidebar: #1c1b18;
+    --surface: #2d2c27;
+    --hover: #38362f;
+    --border: #3c3a32;
+    --text: #f3f0e4;
+    --muted: #b3ad9c;
+    --faint: #878170;
+    --brand: #ecc556;
+    --brand-hover: #f3d478;
+    --on-brand: #241b04;
+    --accent: #f0cd6c;
+    --accent-soft: #443818;
+    --user-bubble: #16150f;
+    --petal: #ecc556;
+    --petal-inner: #f8e3a0;
+    --petal-edge: #a57a14;
+    --petal-center: #7a5a0e;
+    --danger: #f08a7e;
+    --danger-soft: #4a2622;
+    --ok: #7cc79a;
+    --ok-soft: #1f3a2a;
+    --warn: #f0cd6c;
+    --warn-soft: #443818;
+    --code-keyword: #c678dd;
+    --code-string: #98c379;
+    --code-number: #d19a66;
+    --code-comment: #8a8f98;
+    --code-function: #61afef;
+    --code-builtin: #e5c07b;
+    --code-literal: #56b6c2;
+    --code-variable: #e06c75;
+    --code-meta: #a6a29a;
+    color-scheme: dark;
+  }
+}
+
+/* ... or when dark is chosen in Settings. Keep in sync with the block above. */
+:root[data-theme="dark"] {
+  --bg: #23221e;
+  --sidebar: #1c1b18;
+  --surface: #2d2c27;
+  --hover: #38362f;
+  --border: #3c3a32;
+  --text: #f3f0e4;
+  --muted: #b3ad9c;
+  --faint: #878170;
+  --brand: #ecc556;
+  --brand-hover: #f3d478;
+  --on-brand: #241b04;
+  --accent: #f0cd6c;
+  --accent-soft: #443818;
+  --user-bubble: #16150f;
+  --petal: #ecc556;
+  --petal-inner: #f8e3a0;
+  --petal-edge: #a57a14;
+  --petal-center: #7a5a0e;
+  --danger: #f08a7e;
+  --danger-soft: #4a2622;
+  --ok: #7cc79a;
+  --ok-soft: #1f3a2a;
+  --warn: #f0cd6c;
+  --warn-soft: #443818;
+  --code-keyword: #c678dd;
+  --code-string: #98c379;
+  --code-number: #d19a66;
+  --code-comment: #8a8f98;
+  --code-function: #61afef;
+  --code-builtin: #e5c07b;
+  --code-literal: #56b6c2;
+  --code-variable: #e06c75;
+  --code-meta: #a6a29a;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-hover: var(--hover);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-on-brand: var(--on-brand);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-user: var(--user-bubble);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Noto Sans Khmer",
+    "Khmer OS System", "Khmer OS", "Leelawadee UI", sans-serif;
+  --font-brand: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Georgia, "Noto Serif Khmer",
+    "Noto Sans Khmer", "Khmer OS", serif;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  /* Khmer has stacked vowels/subscripts above and below: give lines room. */
+  line-height: 1.7;
+}
+
+/* Thin, quiet scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* The Romdoul logo slowly turns while an answer is being written. */
+@keyframes bloom-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.bloom-spin {
+  animation: bloom-spin 3s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bloom-spin {
+    animation: none;
+  }
+}
+
+/* Syntax colours for code blocks (highlight.js classes), light + dark aware. */
+.hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-section { color: var(--code-keyword); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-tag, .hljs-symbol { color: var(--code-string); }
+.hljs-number, .hljs-attr, .hljs-attribute, .hljs-selector-attr, .hljs-selector-pseudo { color: var(--code-number); }
+.hljs-comment, .hljs-quote { color: var(--code-comment); font-style: italic; }
+.hljs-title, .hljs-title.function_, .hljs-function .hljs-title, .hljs-selector-id { color: var(--code-function); }
+.hljs-built_in, .hljs-type, .hljs-title.class_, .hljs-class .hljs-title, .hljs-selector-class { color: var(--code-builtin); }
+.hljs-literal, .hljs-bullet, .hljs-link { color: var(--code-literal); }
+.hljs-variable, .hljs-template-variable, .hljs-name, .hljs-tag, .hljs-deletion, .hljs-params .hljs-variable { color: var(--code-variable); }
+.hljs-meta, .hljs-meta .hljs-keyword, .hljs-subst { color: var(--code-meta); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
