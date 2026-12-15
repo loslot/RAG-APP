@@ -375,24 +375,64 @@ sudo pacman -S tesseract tesseract-data-khm tesseract-data-eng ffmpeg
 ```
 
 ### 2. Backend
+First-time setup:
 ```bash
 cd backend
 uv venv --python 3.12 .venv          # or: python3.12 -m venv .venv
 source .venv/bin/activate
 uv pip install -r requirements.txt   # or: pip install -r requirements.txt
 cp .env.example .env                 # then edit if needed
-uvicorn app.main:app --reload        # API on http://localhost:8000
 ```
-Open **http://localhost:8000/docs** to try every endpoint.
+
+Start the API (every time). Ollama must be running too:
+```bash
+cd backend
+.venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8020
+```
+Open **http://localhost:8020/docs** to try every endpoint.
 `GET /health` shows whether Ollama is reachable and which models are missing.
 
-### 3. Frontend
+### 3. Frontend (local)
+First-time setup:
 ```bash
 cd frontend
 npm install
-cp .env.local.example .env.local     # NEXT_PUBLIC_API_URL=http://localhost:8000
+cp .env.local.example .env.local     # NEXT_PUBLIC_API_URL=http://localhost:8020
+```
+
+Start the site (every time, in a second terminal, with the backend running):
+```bash
+cd frontend
 npm run dev                          # http://localhost:3000
 ```
+
+### 4. Frontend on Vercel + backend on your computer
+The Vercel site runs in the visitor's browser, so it cannot reach `localhost`.
+Expose the local backend over HTTPS with [Tailscale Funnel](https://tailscale.com/kb/1223/funnel):
+
+1. **Publish the backend (once).** The setting survives reboots:
+   ```bash
+   sudo tailscale serve reset
+   sudo tailscale funnel --bg 8020
+   tailscale funnel status              # must show: (Funnel on) |-- / proxy http://127.0.0.1:8020
+   ```
+   If Funnel is not enabled for your tailnet, the command prints a link to turn it on.
+   To stop publishing: `sudo tailscale funnel --https=443 off`.
+
+2. **Allow the Vercel site in CORS.** In `backend/.env`, then restart the backend:
+   ```bash
+   CORS_ORIGINS=["http://localhost:3000","https://<your-app>.vercel.app"]
+   ```
+
+3. **Point Vercel at the backend.** In Vercel → Project → Settings → Environment Variables:
+   ```
+   NEXT_PUBLIC_API_URL=https://<your-machine>.<your-tailnet>.ts.net
+   ```
+   (no trailing slash). Then **Redeploy**: `NEXT_PUBLIC_*` values are baked in at build time.
+
+4. **Every time you use it:** just start the backend (step 2) and Ollama. Your computer must stay on.
+
+> ⚠️ The API has no login. While Funnel is on, anyone with the URL can upload and read your documents.
 
 ---
 

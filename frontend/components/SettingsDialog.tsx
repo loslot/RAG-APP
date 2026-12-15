@@ -241,6 +241,8 @@ function ModelTab() {
   const models = isOllama ? info.ollama_models : info.claude_models;
   const modelKey = isOllama ? "ollama_model" : "claude_model";
   const defaultModel = info.defaults[modelKey];
+  // "Auto" = no changes from the UI: everything comes from backend/.env or the built-in defaults.
+  const isAuto = (Object.keys(info.defaults) as (keyof ModelSettings)[]).every((k) => form[k] === info.defaults[k]);
 
   return (
     <form
@@ -326,14 +328,18 @@ function ModelTab() {
         </p>
       )}
 
-      <div className="flex items-center justify-between gap-3 border-t border-line pt-4">
+      <div className="flex items-center justify-end gap-2 border-t border-line pt-4">
         <button
           type="button"
-          disabled={saving}
+          aria-pressed={isAuto}
+          title={isAuto ? t.autoOn : t.autoHint}
+          disabled={saving || (isAuto && !dirty)}
           onClick={() => run(resetModelSettings)}
-          className="rounded-lg px-3 py-2 text-sm text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
+          className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-default ${
+            isAuto ? "border-brand bg-accent-soft text-ink" : "border-line text-muted hover:bg-hover hover:text-ink"
+          }`}
         >
-          {t.resetDefaults}
+          {t.auto}
         </button>
         <button
           type="submit"

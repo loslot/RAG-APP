@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     # --- Ollama (Phases 2-3) ---
     ollama_base_url: str = "http://localhost:11434"
+    # Tie Ollama to the backend's life: start `ollama serve` if it isn't running,
+    # and on shutdown unload the models (and stop the server if we started it).
+    ollama_manage: bool = True
     embed_model: str = "bge-m3"
     embed_batch_size: int = Field(default=16, gt=0)
 

@@ -1,0 +1,61 @@
+🤖 **LosRAG — Model & Machine Report**
+📅 2026-12-15
+
+━━━━━━━━━━━━━━━
+🧠 **1. Models used**
+• Chat LLM: `gemma3:4b` (~4.3B params, 3.4 GB) — set in .env
+• Code default: `qwen3:4b-instruct-2507` (~4.0B, 2.5 GB)
+• Embeddings: `bge-m3` (~568M, 1.2 GB)
+• Speech-to-text: Whisper `small` (~244M) — only used when you **upload audio/video** (mp3, wav, mp4…)
+• Cloud option: Claude Haiku (paid)
+
+✅ **Bug fixed:** "Model 'string' is not downloaded" came from test values saved in `model_settings.json`. They have been reset, so the app is back to `gemma3:4b`.
+
+━━━━━━━━━━━━━━━
+💻 **2. My machine now**
+• CPU: i7-8750H, 6 cores / 12 threads
+• RAM: 16 GB (~7.4 GB free)
+• GPU: GTX 1060 Mobile (6 GB) — ❌ **NOT USED** (driver broken)
+• Ollama runs **100% on CPU**
+
+📊 Speed test (qwen3 4B):
+• Writing: **~9 tokens/s**
+• Model load: 8 s
+• Wait before the first word in RAG: ~25 s
+
+━━━━━━━━━━━━━━━
+❓ **3. Why not 8B?**
+On a CPU, speed = memory bandwidth ÷ model size.
+• 8B is about 2× bigger → ~4 tok/s
+• It reads the prompt in ~60 s, and a long answer takes ~4 min (timeout is 300 s)
+• It needs ~6.4 GB RAM + embeddings → swapping
+👉 The real problem is the unused GPU, not the model size.
+
+━━━━━━━━━━━━━━━
+🚀 **4. What to improve**
+
+**Machine:**
+1️⃣ **Fix the GPU** (free, biggest win)
+• `nvidia-open` does not support the GTX 1060 (Pascal)
+• Install `nvidia-580xx-dkms` + `nvidia-580xx-utils` (AUR), then reboot
+• Replace CPU-only `ollama` with `ollama-vulkan` or the official Ollama binary
+• Check: `nvidia-smi` works and `ollama ps` shows "100% GPU"
+• Expected: 4B at ~35–50 tok/s ⚡
+2️⃣ RAM 16 → **32 GB** (DDR4-2666 SO-DIMM)
+3️⃣ Plug in the charger + use performance mode (the CPU slows down when hot)
+
+**Model / config:**
+1️⃣ `OLLAMA_NUM_CTX` 8192 → **4096** (saves RAM)
+2️⃣ CPU only → stay on a **4B** model
+3️⃣ GPU working → try `qwen3:8b` (~15–25 tok/s)
+4️⃣ Keep `bge-m3` (good for Khmer)
+🎙 Better Khmer audio → `WHISPER_MODEL=large-v3` (needs a GPU)
+5️⃣ Best quality → `LLM_PROVIDER=claude` (paid)
+
+━━━━━━━━━━━━━━━
+🛠 **Quick check commands**
+```
+ollama ps
+nvidia-smi
+free -h
+```

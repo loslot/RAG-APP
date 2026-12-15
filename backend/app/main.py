@@ -7,6 +7,8 @@ Interactive docs:      http://localhost:8000/docs
 
 import json
 import logging
+import os
+import signal
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,7 +17,7 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, Upload
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import db, embeddings, ingest, rag, vectorstore
+from . import db, embeddings, ingest, ollama_client, rag, vectorstore
 from pydantic import ValidationError
 
 from .config import Settings, get_settings, reset_overrides, save_overrides
@@ -42,18 +44,28 @@ from .schemas import (
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("rag")
 
+# Closing the terminal (e.g. quitting VS Code) sends SIGHUP, which uvicorn ignores
+# and dies without running shutdown. Turn it into SIGTERM = a clean shutdown,
+# so the Ollama models are unloaded (see lifespan).
+if hasattr(signal, "SIGHUP"):
+    signal.signal(signal.SIGHUP, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Runs once when the server starts."""
+    """Runs once when the server starts (before `yield`) and stops (after)."""
     s = get_settings()
     s.uploads_dir.mkdir(parents=True, exist_ok=True)
     db.init_db()
     log.info("LLM provider: %s | embeddings: %s | data: %s", s.llm_provider, s.embed_model, s.data_dir)
+    if s.ollama_manage:
+        ollama_client.start_server()
     if s.warmup:
         # In the background, so the server starts answering requests right away.
         threading.Thread(target=_warmup, daemon=True).start()
     yield
+    if s.ollama_manage:
+        ollama_client.stop_server()
 
 
 def _warmup() -> None:
