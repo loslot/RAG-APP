@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import ModalDialog from "@/components/ModalDialog";
 import { Chat, Search } from "@/components/icons";
 import { type Conversation, type SearchResult, searchConversations } from "@/lib/api";
 import { useChat } from "@/lib/chat-store";
@@ -154,22 +155,10 @@ export default function SearchDialog({
   onClose: () => void;
   onOpenConversation: (id: string) => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
-
   return (
-    <dialog
-      ref={ref}
+    <ModalDialog
+      open={open}
       onClose={onClose}
-      onClick={(e) => {
-        if (e.target === ref.current) onClose();
-      }}
       className="mx-auto mt-[12vh] w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/40"
     >
       {/* Re-mounted on every open, so the box starts empty. */}
@@ -181,6 +170,6 @@ export default function SearchDialog({
           }}
         />
       )}
-    </dialog>
+    </ModalDialog>
   );
 }

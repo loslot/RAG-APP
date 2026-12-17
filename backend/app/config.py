@@ -85,6 +85,21 @@ class Settings(BaseSettings):
     llm_max_tokens: int = Field(default=1024, gt=0)
     llm_timeout_s: float = Field(default=300.0, gt=0)
 
+    # --- Agent Harness + ReAct Loop ---
+    agent_enabled: bool = Field(
+        default=True,
+        description="Enable ReAct tool-calling fallback when initial RAG context is insufficient.",
+    )
+    agent_max_iterations: int = Field(default=6, ge=1, le=8)
+    agent_tool_timeout_s: float = Field(default=15.0, gt=0)
+    agent_total_timeout_s: float = Field(default=200.0, gt=0)
+    agent_max_tool_output: int = Field(default=4000, ge=500, le=20000)
+    agent_web_search: bool = Field(
+        default=True,
+        description="Allow the optional search_knowledge web tool when local docs lack the answer.",
+    )
+    agent_web_max_results: int = Field(default=4, ge=1, le=8)
+
     # --- Chat history (Phase 8) ---
     history_turns: int = Field(
         default=3, ge=0, description="Previous Q&A pairs sent to the LLM as context."

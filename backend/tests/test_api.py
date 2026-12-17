@@ -95,14 +95,14 @@ def test_ask_validation(client):
 
 
 def test_model_settings_update_and_reset(client, monkeypatch):
-    from app import main
+    from app import ollama_client
 
     # Don't talk to a real Ollama server.
     class NoOllama:
         def list(self):
             raise ConnectionError("offline")
 
-    monkeypatch.setattr(main, "get_ollama", lambda: NoOllama())
+    monkeypatch.setattr(ollama_client, "get_ollama", lambda: NoOllama())
 
     r = client.get("/settings/model")
     assert r.status_code == 200
@@ -225,3 +225,76 @@ def test_answer_lang_reaches_prompt(client, app_env):
     _, messages = app_env.calls[-1]
     assert "Answer in Khmer" in messages[-1]["content"]
     assert client.post("/ask", json={"question": "x", "answer_lang": "fr"}).status_code == 422
+
+
+def test_config_and_agent_endpoints(client):
+    cfg = client.get("/config").json()
+    assert set(cfg) == {
+        "supported_extensions",
+        "max_upload_mb",
+        "llm_provider",
+        "agent_enabled",
+        "agent_web_search",
+        "agent_tools",
+    }
+    assert cfg["agent_enabled"] is True
+    assert cfg["agent_web_search"] is False  # disabled in conftest.py
+    assert set(cfg["agent_tools"]) == {"rag_search", "calculator", "code_analyzer"}
+    assert client.post("/retrieve", json={"query": "capital"}).status_code == 404
+
+
+def test_ask_agent_modes_and_persisted_steps(client, app_env, monkeypatch):
+    upload(client, "en.txt", ENGLISH.encode())
+
+    # 1. Explicit RAG mode skips ReAct and records agent_mode="rag"
+    r_rag = client.post("/ask", json={"question": "What is the capital?", "agent_mode": "rag"})
+    assert r_rag.status_code == 200
+    body_rag = r_rag.json()
+    assert body_rag["agent_mode"] == "rag"
+    assert any(step["node"] == "retrieve" for step in body_rag["agent_steps"])
+
+    # 2. Explicit Agent mode runs ReAct loop and persists agent_mode & agent_steps
+    decisions = iter(
+        [
+            '{"thought": "Check docs via rag_search", "tool": "rag_search", "arguments": {"query": "capital Cambodia", "broaden": false}}',
+            '{"thought": "Enough evidence", "action": "answer"}',
+            "<think>ok</think>Phnom Penh is the capital [1].",
+        ]
+    )
+    monkeypatch.setattr(app_env, "generate", lambda s, m: next(decisions))
+
+    r_agent = client.post("/ask", json={"question": "What is the capital?", "agent_mode": "agent"})
+    assert r_agent.status_code == 200
+    body_agent = r_agent.json()
+    assert body_agent["agent_mode"] == "agent"
+    assert body_agent["answer"] == "Phnom Penh is the capital [1]."
+    assert any(step["node"] == "tool_call" and step["tool"] == "rag_search" for step in body_agent["agent_steps"])
+
+    conv = client.get(f"/conversations/{body_agent['conversation_id']}").json()
+    assistant_msg = conv["messages"][-1]
+    assert assistant_msg["agent_mode"] == "agent"
+    assert len(assistant_msg["agent_steps"]) == len(body_agent["agent_steps"])
+
+    # 3. Streaming agent mode emits step events before token/done events
+    stream_decisions = iter(
+        [
+            '{"thought": "Calculate 6 * 7", "tool": "calculator", "arguments": {"expression": "6 * 7"}}',
+            '{"thought": "Got 42", "action": "answer"}',
+        ]
+    )
+    monkeypatch.setattr(app_env, "generate", lambda s, m: next(stream_decisions))
+    monkeypatch.setattr(app_env, "stream", lambda s, m: iter(["The answer is ", "42 [2]."]))
+
+    r_stream = client.post(
+        "/ask/stream",
+        json={"question": "Calculate 6 * 7", "agent_mode": "agent"},
+    )
+    assert r_stream.status_code == 200
+    events = [json.loads(line) for line in r_stream.text.splitlines()]
+    assert events[0]["type"] == "meta"
+    assert any(e["type"] == "step" and e["step"].get("tool") == "calculator" for e in events)
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "The answer is 42 [2]."
+    assert events[-1]["type"] == "done"
+    assert events[-1]["agent_mode"] == "agent"
+    assert events[-1]["sources"][0]["source_type"] == "tool"
+

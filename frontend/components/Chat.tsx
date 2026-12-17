@@ -1,201 +1,35 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ArrowUp, Check, Copy, ProjectIcon, Romdoul, StopSquare } from "@/components/icons";
+import AgentSteps from "@/components/AgentSteps";
+import AnswerText, { CopyButton } from "@/components/AnswerText";
+import { ArrowUp, Globe, ProjectIcon, Romdoul, Sparkles, StopSquare } from "@/components/icons";
 import SourceList from "@/components/SourceList";
 import SourcePicker from "@/components/SourcePicker";
+import type { AgentMode } from "@/lib/api";
 import { useChat } from "@/lib/chat-store";
-import { highlightCode } from "@/lib/highlight";
 import { useLang } from "@/lib/i18n";
-
-/** Inline formatting: `code`, **bold** and [1] citation badges (never inside code). */
-function Inline({ text }: { text: string }) {
-  const parts = text.split(/(`[^`\n]+`|\*\*[^*]+\*\*|\[\d+\])/g);
-  return (
-    <>
-      {parts.map((part, i) => {
-        if (/^`[^`\n]+`$/.test(part))
-          return (
-            <code key={i} className="rounded-md border border-line bg-sidebar px-1.5 py-0.5 font-mono text-[0.86em]">
-              {part.slice(1, -1)}
-            </code>
-          );
-        if (/^\[\d+\]$/.test(part))
-          return (
-            <sup
-              key={i}
-              className="mx-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded bg-accent-soft px-1 text-[0.65rem] font-bold text-accent"
-            >
-              {part.slice(1, -1)}
-            </sup>
-          );
-        if (part.startsWith("**") && part.endsWith("**"))
-          return <strong key={i}>{part.slice(2, -2)}</strong>;
-        return part;
-      })}
-    </>
-  );
-}
-
-/**
- * A fenced ```code``` block, like in an editor: syntax colours, language
- * label, its own Copy button, monospace, scrolls sideways.
- */
-function CodeBlock({ code, language }: { code: string; language: string }) {
-  const { html, language: detected } = useMemo(() => highlightCode(code, language), [code, language]);
-  return (
-    <div className="my-3 overflow-hidden rounded-xl border border-line bg-sidebar">
-      <div className="flex items-center justify-between border-b border-line px-3 py-1">
-        <span className="font-mono text-xs text-muted">{language || detected || "code"}</span>
-        <CopyButton text={code} raw compact />
-      </div>
-      <pre className="overflow-x-auto px-4 py-3 font-mono text-[13px] leading-6">
-        {/* highlight.js escapes the code, so this HTML only contains its <span> colours */}
-        <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
-      </pre>
-    </div>
-  );
-}
-
-const FENCE_RE = /^\s*```\s*([\w+#.-]*)\s*$/;
-
-/** Minimal Markdown: paragraphs, headings, lists, inline code and fenced code blocks. */
-function AnswerText({ text }: { text: string }) {
-  const blocks: React.ReactNode[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
-  let code: { language: string; lines: string[] } | null = null;
-
-  const flush = () => {
-    if (!list) return;
-    const Tag = list.ordered ? "ol" : "ul";
-    blocks.push(
-      <Tag
-        key={blocks.length}
-        className={`my-2 space-y-1 pl-6 ${list.ordered ? "list-decimal" : "list-disc"} marker:text-faint`}
-      >
-        {list.items.map((item, i) => (
-          <li key={i}>
-            <Inline text={item} />
-          </li>
-        ))}
-      </Tag>,
-    );
-    list = null;
-  };
-
-  for (const line of text.split("\n")) {
-    const fence = line.match(FENCE_RE);
-    if (code) {
-      // Inside a code block: keep every line exactly as written.
-      if (fence && !fence[1]) {
-        blocks.push(<CodeBlock key={blocks.length} code={code.lines.join("\n")} language={code.language} />);
-        code = null;
-      } else code.lines.push(line);
-      continue;
-    }
-    if (fence) {
-      flush();
-      code = { language: fence[1], lines: [] };
-      continue;
-    }
-    const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
-    const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
-    const heading = line.match(/^#{1,4}\s+(.*)$/);
-    if (bullet || numbered) {
-      const ordered = Boolean(numbered);
-      if (list && list.ordered !== ordered) flush();
-      list ??= { ordered, items: [] };
-      list.items.push((bullet ?? numbered)![1]);
-    } else {
-      flush();
-      if (heading)
-        blocks.push(
-          <p key={blocks.length} className="mt-3 mb-1 font-semibold">
-            <Inline text={heading[1]} />
-          </p>,
-        );
-      else if (line.trim())
-        blocks.push(
-          <p key={blocks.length} className="my-2 whitespace-pre-wrap">
-            <Inline text={line} />
-          </p>,
-        );
-    }
-  }
-  flush();
-  // A block still open = the answer is streaming in (or the model forgot the closing ```).
-  if (code) blocks.push(<CodeBlock key={blocks.length} code={code.lines.join("\n")} language={code.language} />);
-  return <div className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{blocks}</div>;
-}
-
-/** Copy text; falls back to execCommand where the Clipboard API is blocked (plain http on a LAN IP). */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  }
-}
-
-/**
- * Answer as clean text for copying: drop [1] markers and **bold** marks,
- * but never touch code (`arr[1]` must stay `arr[1]`). Code fences are kept.
- */
-function plainAnswer(text: string): string {
-  return text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g)
-    .map((part, i) =>
-      i % 2 === 1 ? part : part.replace(/\s*\[\d+\]/g, "").replace(/\*\*([^*]+)\*\*/g, "$1"),
-    )
-    .join("")
-    .trim();
-}
-
-function CopyButton({ text, raw = false, compact = false }: { text: string; raw?: boolean; compact?: boolean }) {
-  const { t } = useLang();
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      onClick={async () => {
-        if (await copyText(raw ? text : plainAnswer(text))) {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1800);
-        }
-      }}
-      className={
-        compact
-          ? `inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs transition-colors ${
-              copied ? "text-accent" : "text-muted hover:bg-hover hover:text-ink"
-            }`
-          : `inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-              copied
-                ? "border-brand bg-accent-soft text-accent"
-                : "border-line text-muted hover:bg-hover hover:text-ink"
-            }`
-      }
-      aria-live="polite"
-    >
-      {copied ? <Check width={14} height={14} /> : <Copy width={14} height={14} />}
-      {copied ? t.copied : t.copy}
-    </button>
-  );
-}
 
 function Composer({ big }: { big: boolean }) {
   const { t } = useLang();
-  const { send, stop, busy, messages } = useChat();
+  const {
+    send,
+    stop,
+    busy,
+    messages,
+    agentMode,
+    setAgentMode,
+    webSearch,
+    setWebSearch,
+    serverConfig,
+  } = useChat();
   const [input, setInput] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
+
+  const agentEnabled = serverConfig?.agent_enabled ?? true;
+  const serverWebEnabled = serverConfig?.agent_web_search ?? true;
+  const webAvailable = agentEnabled && serverWebEnabled && agentMode !== "rag";
 
   // Grow the textarea with its content (up to ~8 lines).
   useEffect(() => {
@@ -236,9 +70,52 @@ function Composer({ big }: { big: boolean }) {
         placeholder={messages.length ? t.placeholderReply : t.placeholder}
         className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] placeholder:text-faint focus:outline-none"
       />
-      <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <SourcePicker />
+          {agentEnabled && (
+            <div
+              role="radiogroup"
+              aria-label={t.agentMode}
+              title={t.agentModeHint}
+              className="flex items-center rounded-lg border border-line bg-bg p-0.5 text-xs"
+            >
+              {(["auto", "rag", "agent"] as AgentMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={agentMode === mode}
+                  onClick={() => setAgentMode(mode)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    agentMode === mode
+                      ? "bg-accent-soft text-accent"
+                      : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {mode === "agent" && <Sparkles width={11} height={11} />}
+                  {t.agentModeLabel[mode]}
+                </button>
+              ))}
+            </div>
+          )}
+          {agentEnabled && serverWebEnabled && (
+            <button
+              type="button"
+              aria-pressed={webSearch}
+              disabled={!webAvailable}
+              onClick={() => setWebSearch(!webSearch)}
+              title={t.webSearchHint}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
+                webSearch && webAvailable
+                  ? "border-brand bg-accent-soft text-accent"
+                  : "border-line text-muted hover:bg-hover hover:text-ink"
+              }`}
+            >
+              <Globe width={13} height={13} />
+              <span>{t.webSearch}</span>
+            </button>
+          )}
           <span className="hidden truncate text-xs text-faint lg:inline">{t.hint}</span>
         </div>
         {busy ? (
@@ -282,7 +159,7 @@ function ErrorBanner() {
 
 export default function ChatView() {
   const { t } = useLang();
-  const { messages, busy, projects, newChatProjectId } = useChat();
+  const { messages, busy, projects, newChatProjectId, agentMode } = useChat();
   const project = projects.find((p) => p.id === newChatProjectId);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -331,17 +208,28 @@ export default function ChatView() {
                 />
                 <div className="min-w-0 flex-1 text-[15.5px]">
                   {m.content ? (
-                    <AnswerText text={m.content} />
+                    <AnswerText text={m.content} idPrefix={`msg-${i}`} />
                   ) : (
-                    <span className="animate-pulse text-muted">{t.thinking}</span>
+                    <span className="animate-pulse text-muted">
+                      {m.agent_steps?.length
+                        ? m.agent_steps[m.agent_steps.length - 1].detail
+                        : agentMode === "agent"
+                          ? t.agentThinkingLive
+                          : t.thinking}
+                    </span>
                   )}
-                  {/* Copy sits right under the answer text, before the sources. */}
+                  {/* Copy sits right under the answer text, before steps and sources. */}
                   {m.content && !(busy && i === messages.length - 1) && (
                     <div className="mt-2">
                       <CopyButton text={m.content} />
                     </div>
                   )}
-                  <SourceList sources={m.sources} />
+                  <AgentSteps
+                    mode={m.agent_mode}
+                    steps={m.agent_steps}
+                    streaming={busy && i === messages.length - 1}
+                  />
+                  <SourceList sources={m.sources} idPrefix={`msg-${i}`} />
                 </div>
               </div>
             ),

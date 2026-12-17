@@ -53,6 +53,8 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setenv("MIN_SCORE", "0.0")
     monkeypatch.setenv("LLM_PROVIDER", "ollama")
     monkeypatch.setenv("WARMUP", "false")
+    monkeypatch.setenv("OLLAMA_MANAGE", "false")
+    monkeypatch.setenv("AGENT_WEB_SEARCH", "false")
     config.get_settings.cache_clear()
     vectorstore.get_collection.cache_clear()
 

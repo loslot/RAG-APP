@@ -43,23 +43,46 @@ class AskRequest(BaseModel):
         max_length=500,
         description="Only search these documents. Omit (null) to search all documents.",
     )
+    agent_mode: Literal["auto", "rag", "agent"] = Field(
+        default="auto",
+        description="auto = fast RAG first, ReAct agent if insufficient; rag = pure RAG; agent = always ReAct.",
+    )
+    web_search: bool | None = Field(
+        default=None,
+        description="Allow external web search tool fallback. Omit to use server default.",
+    )
 
 
 class SourceOut(BaseModel):
     n: int
-    doc_id: str
+    doc_id: str = ""
     file_name: str
-    page: int
+    page: int = 0
     location: str
-    start_sec: float
+    start_sec: float = -1.0
     score: float
     snippet: str
+    source_type: Literal["document", "web", "tool"] = "document"
+    url: str | None = None
+    title: str | None = None
+
+
+class AgentStepOut(BaseModel):
+    node: str = "react"
+    stage: str
+    mode: Literal["rag", "agent", "web"] = "agent"
+    detail: str
+    tool: str | None = None
+    query: str | None = None
+    urls: list[dict[str, str]] = []
 
 
 class AskResponse(BaseModel):
     answer: str
     sources: list[SourceOut]
     conversation_id: str | None
+    agent_mode: Literal["rag", "agent", "web"] = "rag"
+    agent_steps: list[AgentStepOut] = []
 
 
 class ConversationOut(BaseModel):
@@ -107,6 +130,8 @@ class MessageOut(BaseModel):
     content: str
     sources: list[SourceOut] = []
     created_at: str
+    agent_mode: Literal["rag", "agent", "web"] = "rag"
+    agent_steps: list[AgentStepOut] = []
 
 
 class ConversationDetail(ConversationOut):

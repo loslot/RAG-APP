@@ -118,3 +118,14 @@ export const ChevronDown = (p: P) => (
 export const ArrowLeft = (p: P) => (
   <svg {...base} {...p}><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
 );
+export const Sparkles = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" />
+    <path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9z" />
+  </svg>
+);
+export const Wrench = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z" />
+  </svg>
+);

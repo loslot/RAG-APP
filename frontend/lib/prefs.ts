@@ -66,6 +66,22 @@ export function useAnswerLang(): [AnswerLang, (v: AnswerLang) => void] {
   return usePref<AnswerLang>("losrag.answerLang", ANSWER_LANGS, "auto");
 }
 
+// ---------------- Agent mode & Web fallback ----------------
+
+export const AGENT_MODES = ["auto", "rag", "agent"] as const;
+export type AgentModePref = (typeof AGENT_MODES)[number];
+
+export function useAgentMode(): [AgentModePref, (v: AgentModePref) => void] {
+  return usePref<AgentModePref>("losrag.agentMode", AGENT_MODES, "auto");
+}
+
+export const WEB_SEARCH_PREFS = ["on", "off"] as const;
+export type WebSearchPref = (typeof WEB_SEARCH_PREFS)[number];
+
+export function useWebSearchPref(): [WebSearchPref, (v: WebSearchPref) => void] {
+  return usePref<WebSearchPref>("losrag.webSearch", WEB_SEARCH_PREFS, "on");
+}
+
 // ---------------- Theme ----------------
 
 export const THEMES = ["system", "light", "dark"] as const;

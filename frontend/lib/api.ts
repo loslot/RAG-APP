@@ -26,6 +26,10 @@ export interface UploadResult {
   error: string | null;
 }
 
+export type SourceType = "document" | "web" | "tool";
+export type AgentMode = "auto" | "rag" | "agent";
+export type ResponseAgentMode = "rag" | "agent" | "web";
+
 export interface Source {
   n: number;
   doc_id: string;
@@ -35,6 +39,28 @@ export interface Source {
   start_sec: number;
   score: number;
   snippet: string;
+  source_type?: SourceType;
+  url?: string | null;
+  title?: string | null;
+}
+
+export interface AgentStep {
+  node: string;
+  stage: string;
+  mode: ResponseAgentMode;
+  detail: string;
+  tool?: string | null;
+  query?: string | null;
+  urls?: { title?: string; url: string; domain?: string }[];
+}
+
+export interface AppConfig {
+  supported_extensions: string[];
+  max_upload_mb: number;
+  llm_provider: string;
+  agent_enabled?: boolean;
+  agent_web_search?: boolean;
+  agent_tools?: string[];
 }
 
 export interface Conversation {
@@ -63,34 +89,57 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   sources: Source[];
+  agent_mode?: ResponseAgentMode;
+  agent_steps?: AgentStep[];
 }
 
 export type StreamEvent =
   | { type: "meta"; conversation_id: string }
+  | { type: "step"; step: AgentStep }
   | { type: "token"; text: string }
-  | { type: "done"; answer: string; sources: Source[]; conversation_id: string }
+  | {
+      type: "done";
+      answer: string;
+      sources: Source[];
+      conversation_id: string;
+      agent_mode?: ResponseAgentMode;
+      agent_steps?: AgentStep[];
+    }
   | { type: "error"; message: string };
 
-/** fetch + turn FastAPI's {"detail": "..."} errors into readable Error messages. */
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response;
+async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
-    res = await fetch(`${API_URL}${path}`, init);
-  } catch {
+    return await fetch(`${API_URL}${path}`, init);
+  } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
     throw new Error(`Cannot reach the backend at ${API_URL}. Is uvicorn running?`);
   }
-  if (!res.ok) {
-    let detail = `${res.status} ${res.statusText}`;
-    try {
-      const body = await res.json();
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch {
-      /* body was not JSON */
-    }
-    throw new Error(detail);
+}
+
+/** Turn FastAPI string or Pydantic validation-list `detail` into one readable message. */
+async function readErrorMessage(res: Response): Promise<string> {
+  const body = await res.json().catch(() => null);
+  const d = body && typeof body === "object" ? (body as { detail?: unknown }).detail : undefined;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d)) {
+    return d
+      .map((e: { loc?: unknown[]; msg?: string }) => `${e.loc?.slice(-1)[0]}: ${e.msg}`)
+      .join("; ");
   }
+  return `${res.status} ${res.statusText}`.trim();
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await apiFetch(path, init);
+  if (!res.ok) throw new Error(await readErrorMessage(res));
   return res.json() as Promise<T>;
 }
+
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json; charset=utf-8" },
+  body: JSON.stringify(body),
+});
 
 export const listDocuments = () => request<DocumentInfo[]>("/documents");
 
@@ -103,10 +152,7 @@ export function uploadFiles(files: File[]) {
   return request<UploadResult[]>("/upload", { method: "POST", body: form });
 }
 
-export const getConfig = () =>
-  request<{ supported_extensions: string[]; max_upload_mb: number; llm_provider: string }>(
-    "/config",
-  );
+export const getConfig = () => request<AppConfig>("/config");
 
 export const listConversations = () => request<Conversation[]>("/conversations");
 
@@ -115,12 +161,6 @@ export const getConversation = (id: string) =>
 
 export const deleteConversation = (id: string) =>
   request<{ deleted: string }>(`/conversations/${id}`, { method: "DELETE" });
-
-const jsonInit = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { "Content-Type": "application/json; charset=utf-8" },
-  body: JSON.stringify(body),
-});
 
 /** Rename, pin/unpin, or move to a project (project_id: null = remove from project). */
 export const updateConversation = (
@@ -142,8 +182,10 @@ export const updateProject = (id: string, changes: Partial<Pick<Project, "name" 
 export const deleteProject = (id: string) =>
   request<{ deleted: string }>(`/projects/${id}`, { method: "DELETE" });
 
-/** Link that opens the original file at the cited place (PDF page / media time). */
+/** Link that opens the original file (PDF page / media time) or external web source. */
 export function sourceUrl(s: Source): string {
+  if (s.source_type === "web" && s.url && /^https?:\/\//i.test(s.url)) return s.url;
+  if (s.source_type === "tool" || s.source_type === "web" || !s.doc_id) return "";
   const base = `${API_URL}/documents/${s.doc_id}/file`;
   if (s.start_sec >= 0) return `${base}#t=${Math.floor(s.start_sec)}`;
   if (s.file_name.toLowerCase().endsWith(".pdf")) return `${base}#page=${s.page}`;
@@ -164,29 +206,30 @@ export async function askStream(
   docIds?: string[] | null,
   /** "auto" = same language as the question. */
   answerLang: "auto" | "en" | "km" = "auto",
+  agentMode: AgentMode = "auto",
+  webSearch?: boolean | null,
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/ask/stream`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-      body: JSON.stringify({
+    res = await apiFetch("/ask/stream", {
+      ...jsonInit("POST", {
         question,
         conversation_id: conversationId,
         // only used when this starts a new conversation
         project_id: conversationId ? null : (projectId ?? null),
         doc_ids: docIds ?? null,
         answer_lang: answerLang,
+        agent_mode: agentMode,
+        web_search: webSearch ?? null,
       }),
       signal,
     });
   } catch (err) {
     if ((err as Error).name === "AbortError") return;
-    throw new Error(`Cannot reach the backend at ${API_URL}. Is uvicorn running?`);
+    throw err;
   }
   if (!res.ok || !res.body) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(typeof body.detail === "string" ? body.detail : `Error ${res.status}`);
+    throw new Error(await readErrorMessage(res));
   }
 
   const reader = res.body.getReader();
@@ -226,35 +269,10 @@ export interface ModelSettingsInfo {
   ollama_error: string | null;
 }
 
-/** FastAPI 422 errors have a list in `detail`: turn it into one readable line. */
-async function requestSettings(init?: RequestInit): Promise<ModelSettingsInfo> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}/settings/model`, init);
-  } catch {
-    throw new Error(`Cannot reach the backend at ${API_URL}. Is uvicorn running?`);
-  }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const d = body.detail;
-    throw new Error(
-      typeof d === "string"
-        ? d
-        : Array.isArray(d)
-          ? d.map((e: { loc?: unknown[]; msg?: string }) => `${e.loc?.slice(-1)[0]}: ${e.msg}`).join("; ")
-          : `Error ${res.status}`,
-    );
-  }
-  return body as ModelSettingsInfo;
-}
-
-export const getModelSettings = () => requestSettings();
+export const getModelSettings = () => request<ModelSettingsInfo>("/settings/model");
 
 export const updateModelSettings = (changes: Partial<ModelSettings>) =>
-  requestSettings({
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(changes),
-  });
+  request<ModelSettingsInfo>("/settings/model", jsonInit("PUT", changes));
 
-export const resetModelSettings = () => requestSettings({ method: "DELETE" });
+export const resetModelSettings = () =>
+  request<ModelSettingsInfo>("/settings/model", { method: "DELETE" });

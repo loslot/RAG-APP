@@ -10,12 +10,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import {
+  type AgentMode,
+  type AppConfig,
   askStream,
   type ChatMessage,
   type Conversation,
   createProject as apiCreateProject,
   deleteConversation,
   deleteProject as apiDeleteProject,
+  getConfig,
   getConversation,
   listConversations,
   listProjects,
@@ -23,7 +26,7 @@ import {
   updateConversation as apiUpdateConversation,
   updateProject as apiUpdateProject,
 } from "@/lib/api";
-import { useAnswerLang } from "@/lib/prefs";
+import { useAgentMode, useAnswerLang, useWebSearchPref } from "@/lib/prefs";
 
 interface ChatContextValue {
   conversations: Conversation[];
@@ -36,6 +39,11 @@ interface ChatContextValue {
   /** Documents to search when asking (null = all sources). */
   sourceIds: string[] | null;
   setSourceIds: React.Dispatch<React.SetStateAction<string[] | null>>;
+  agentMode: AgentMode;
+  setAgentMode: (mode: AgentMode) => void;
+  webSearch: boolean;
+  setWebSearch: (enabled: boolean) => void;
+  serverConfig: AppConfig | null;
   /** Project shown on the Projects page (null = list of all projects). */
   viewProjectId: string | null;
   setViewProjectId: (id: string | null) => void;
@@ -66,6 +74,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [viewProjectId, setViewProjectId] = useState<string | null>(null);
   const [sourceIds, setSourceIds] = useState<string[] | null>(null);
   const [answerLang] = useAnswerLang();
+  const [agentMode, setAgentMode] = useAgentMode();
+  const [webSearchPref, setWebSearchPref] = useWebSearchPref();
+  const [serverConfig, setServerConfig] = useState<AppConfig | null>(null);
+  const webSearch = webSearchPref === "on";
+  const setWebSearch = useCallback(
+    (enabled: boolean) => setWebSearchPref(enabled ? "on" : "off"),
+    [setWebSearchPref],
+  );
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -82,6 +98,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(refresh, [refresh]);
+  useEffect(() => {
+    getConfig()
+      .then(setServerConfig)
+      .catch(() => {});
+  }, []);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -185,11 +206,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setMessages((prev) => [
       ...prev,
       { role: "user", content: question, sources: [] },
-      { role: "assistant", content: "", sources: [] },
+      { role: "assistant", content: "", sources: [], agent_steps: [] },
     ]);
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const allowWeb = serverConfig?.agent_web_search === false ? false : webSearch;
+    const effectiveMode: AgentMode =
+      serverConfig?.agent_enabled === false ? "rag" : agentMode;
+
     try {
       await askStream(
         question,
@@ -200,11 +225,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               setConversationId(event.conversation_id);
               refresh(); // show the new chat in the sidebar right away
               break;
+            case "step":
+              updateLast((m) => ({
+                ...m,
+                agent_mode: event.step.mode,
+                agent_steps: [...(m.agent_steps ?? []), event.step],
+              }));
+              break;
             case "token":
               updateLast((m) => ({ ...m, content: m.content + event.text }));
               break;
             case "done":
-              updateLast((m) => ({ ...m, content: event.answer, sources: event.sources }));
+              updateLast((m) => ({
+                ...m,
+                content: event.answer,
+                sources: event.sources,
+                agent_mode: event.agent_mode ?? m.agent_mode,
+                agent_steps: event.agent_steps ?? m.agent_steps,
+              }));
               break;
             case "error":
               setError(event.message);
@@ -215,6 +253,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         newChatProjectId,
         sourceIds,
         answerLang,
+        effectiveMode,
+        allowWeb,
       );
     } catch (e) {
       setError((e as Error).message);
@@ -240,6 +280,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         setViewProjectId,
         sourceIds,
         setSourceIds,
+        agentMode,
+        setAgentMode,
+        webSearch,
+        setWebSearch,
+        serverConfig,
         messages,
         busy,
         error,

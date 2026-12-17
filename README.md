@@ -14,11 +14,15 @@ PDFs, Word, PowerPoint, Excel, images, audio, video and source code. You upload
 documents, ask a question in Khmer or English, and LosRAG replies in the same
 language, citing the exact file and page, slide, sheet or timestamp it used.
 
-It is built on **RAG (Retrieval-Augmented Generation)**: instead of letting an AI
-model answer from memory (and sometimes invent things), LosRAG first *searches your
-documents* for the most relevant passages and then asks the model to answer
-**using only those passages**. If the answer is not in your documents, it says so:
-*"I don't know based on your documents."*
+It is built on **Agentic RAG (Retrieval-Augmented Generation + ReAct Agent Harness)**:
+instead of letting an AI model answer from memory—or prematurely giving up with
+*"I don't know"* on a strict first retrieval—LosRAG wraps its existing RAG stack in an
+**Agent Harness**, **Tool Calling** registry, and **ReAct (Reason → Act → Observe)**
+workflow. When your documents don't match on the first query, the agent can reformulate
+or broaden document search, run safe utility tools (`calculator`, `code_analyzer`), or
+optionally fall back to approved public web search (`search_knowledge`), then verify the
+evidence before answering. If all tools and retrieval still find nothing, it honestly
+says so without inventing facts.
 
 ### Why I built it
 - **Khmer is under-served.** Most AI tools work well in English but struggle with
@@ -36,16 +40,26 @@ soft gold is the app's main colour.
 
 ## Features
 
-**Ask your documents**
+**Ask your documents (Agentic RAG)**
 - Chat in **Khmer or English**; answers come back in the language you asked in,
   even when the document is in the other language. Write *"answer in Khmer"* in any
   question, or set a fixed **Answer language** in Settings.
+- **Mode switch (`Auto` / `RAG` / `Agent`)**: `Auto` tries fast RAG first and
+  seamlessly escalates to the ReAct agent when initial passages are missing or insufficient;
+  `RAG` stays purely document-only; `Agent` always runs the ReAct loop.
+- **Tool Calling & Web Fallback**: safely invokes explicitly registered tools—`rag_search`
+  (strict & broadened ChromaDB search), `calculator` (AST math), `code_analyzer` (static
+  inspection), and optional `search_knowledge` (toggleable **Web** pill in the chat bar).
+- **Live Agent Steps trace**: watch the agent plan, retrieve, call tools, observe, and
+  verify citations in real time, then expand past steps on any saved message.
 - **Choose your sources**: search all documents, or tick only the files you want in the
   picker next to the send button.
 - **Live answers**: text appears word by word, like ChatGPT or Claude.
-- **Citations**: `[1]` badges plus a source list with file name, location
-  (page / slide / sheet / `00:01:00–00:02:00`) and match score. Click to open the original.
-- **No made-up answers**: if nothing relevant is found, the AI is not even called.
+- **Citations**: `[1]` badges plus a source list covering uploaded documents (`page` /
+  `slide` / `sheet` / timestamp), clickable web sources, and tool outputs.
+- **Honest answers, no premature failure**: prevents premature *"I don't know"* when a
+  better query, broadened threshold, or tool can answer—while still refusing to invent
+  facts when all retrieval and tools fail.
 - **Follow-up questions** understand the previous turns ("and in 2014?").
 - **Code answers**: code from your files comes back in code blocks with **editor-style
   syntax colours** (Python, JavaScript, Java, C/C++, SQL, …) and a Copy button.
@@ -88,26 +102,28 @@ system, naming the exact code and settings involved at each step.
 
 ```mermaid
 flowchart LR
-    U([You in the browser]) <-->|HTTP + streaming NDJSON| FE[Next.js frontend<br/>chat · documents · projects · settings]
-    FE <-->|REST API| API[FastAPI backend<br/>app/main.py]
+    U([You in the browser]) <-->|HTTP + streaming NDJSON| FE[Next.js frontend<br/>chat · agent controls · steps · docs · projects]
+    FE <-->|REST API| API[FastAPI backend<br/>app/main.py · routers/]
     API --> ING[Ingestion<br/>app/ingest.py]
-    API --> RAG[RAG pipeline<br/>app/rag.py]
+    API --> AGT[Agent Runtime & Harness<br/>app/agent/ · StateGraph · ReAct]
+    AGT --> RAG[Existing RAG pipeline<br/>app/rag/ · vectorstore.py]
+    AGT --> TOOLS[Validated Tools<br/>rag_search · search_knowledge · calculator · code_analyzer]
     ING --> FS[(Original files<br/>data/uploads)]
     ING --> VDB[(ChromaDB<br/>vectors + text)]
     RAG --> VDB
-    API <--> SQL[(SQLite app.db<br/>documents · chats · projects)]
+    API <--> SQL[(SQLite app.db<br/>documents · chats · steps · projects)]
     ING <--> EMB[Ollama · bge-m3<br/>embeddings]
     RAG <--> EMB
-    RAG <--> LLM[Ollama · Qwen3 4B<br/>or Claude API]
+    AGT <--> LLM[Ollama · Qwen3 4B<br/>or Claude API]
 ```
 
 There are two pipelines that share the same embedding model and vector database:
 
-| | **A. Ingestion** (once per file) | **B. Question answering** (every question) |
+| | **A. Ingestion** (once per file) | **B. Agentic Question Answering** (every question) |
 |---|---|---|
-| Input | A file you upload | A question (+ chat, chosen sources, answer language) |
-| Output | Searchable chunks in ChromaDB | A streamed answer with `[n]` citations and a source list |
-| Main code | `ingest.py`, `loaders/`, `chunker.py` | `rag.py`, `llm.py`, `vectorstore.py` |
+| Input | A file you upload | A question (+ chat, sources, language, `agent_mode`, `web_search`) |
+| Output | Searchable chunks in ChromaDB | Streamed `step` trace + `[n]` cited answer + document/web/tool sources |
+| Main code | `ingest.py`, `loaders/`, `chunker.py` | `agent/` (Harness, ReAct, Tools, Nodes), `rag/`, `llm.py`, `vectorstore.py` |
 
 ---
 
@@ -169,53 +185,66 @@ flowchart TD
 
 ---
 
-### B. Question answering: question → cited answer
+### B. Agentic question answering: question → ReAct → verified cited answer
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant B as Browser
     participant A as FastAPI /ask/stream
-    participant S as SQLite
-    participant E as bge-m3
-    participant V as ChromaDB
+    participant H as Agent Harness & StateGraph
+    participant R as RAG / ChromaDB
+    participant T as Tool Executor
     participant L as LLM (Qwen3 or Claude)
-    B->>A: question, conversation_id, project_id, doc_ids, answer_lang
-    A->>S: load or create the chat, read recent history
-    A->>A: choose answer language
-    A->>E: embed the question (and question + previous question)
-    E-->>A: query vectors
-    A->>V: nearest chunks, only in the chosen documents
-    V-->>A: top-k chunks with cosine scores
-    A->>A: filter weak chunks, fit token budget, build the prompt
+    B->>A: question, conversation_id, doc_ids, answer_lang, agent_mode, web_search
+    A->>H: prepare state + load SQLite history + choose language
     A-->>B: event meta (conversation id)
-    A->>L: system rules + numbered context + history + question
-    loop while the model writes
-        L-->>A: text piece
+    H->>R: planner + initial RAG retrieval
+    A-->>B: event step (planning, retrieving)
+    alt fast RAG sufficient
+        H->>L: grounded RAG prompt
+        L-->>A: streamed tokens
+        A-->>B: event token
+    else insufficient context or Agent mode
+        loop Reason -> Act -> Observe (max 6 iterations)
+            H->>L: ReAct prompt + observations + tool schemas
+            L-->>H: JSON tool call / answer / idk
+            H->>T: SafetyGuard + ToolExecutor (rag_search / web / calc / code)
+            T-->>H: bounded ToolResult -> ContextManager
+            A-->>B: event step (reasoning, tool_call, observing)
+        end
+        H->>L: synthesize grounded answer from ContextManager evidence
+        L-->>A: streamed tokens
         A-->>B: event token
     end
-    A->>A: find cited [n], keep only those sources
-    A->>S: save question + answer + sources
-    A-->>B: event done (answer + sources)
+    H->>H: verify node (OutputValidator, citation check, Khmer cleanup)
+    A->>A: save question, answer, sources, agent_mode, agent_steps to SQLite
+    A-->>B: event done (answer + sources + agent_mode + agent_steps)
 ```
+
+For deep dives into each Agent layer, see:
+- [docs/architecture.md](docs/architecture.md) — Overall Agentic RAG architecture & modes
+- [docs/agent-harness.md](docs/agent-harness.md) — Agent Harness components & premature-IDK guards
+- [docs/tool-calling.md](docs/tool-calling.md) — Tool Registry, SafetyGuard, and built-in tools
+- [docs/react-loop.md](docs/react-loop.md) — ReAct workflow graph, LoopController, and StopController
 
 **1. Request.** The browser sends `POST /ask/stream` with:
 `question`, `conversation_id` (empty = new chat), `project_id` (new chat inside a project),
 `doc_ids` (only these documents; empty = all sources, from the **source picker**) and
 `answer_lang` (`auto` / `en` / `km`, from **Settings → General**).
 
-**2. Conversation and history** (`rag._prepare`, `db.py`). A new chat is created in SQLite
+**2. Conversation and history** (`rag/pipeline.py`, `db/`). A new chat is created in SQLite
 (titled with the question), or the existing one is loaded. The last `HISTORY_TURNS` (3)
 question/answer pairs are read and trimmed to `HISTORY_TOKEN_BUDGET` (500 tokens), newest first,
 so follow-up questions like *"and in 2014?"* make sense without making the prompt huge.
 
-**3. Answer language** (`rag.choose_language`), in this order of priority:
+**3. Answer language** (`rag/language.py`), in this order of priority:
 1. an explicit request in the question: *"… answer in Khmer"*, *"ឆ្លើយជាភាសាអង់គ្លេស"*
    (this phrase is also removed from the text used for searching);
 2. the **Answer language** setting (English or ខ្មែរ);
 3. otherwise the script of the question: mostly Khmer letters → Khmer, else English.
 
-**4. Retrieve** (`rag.retrieve`, `vectorstore.search`).
+**4. Retrieve** (`rag/retrieval.py`, `vectorstore.search`).
 - The question is embedded with **bge-m3**, the same model used for the documents.
   For follow-ups a second query, *previous question + this question*, is embedded too,
   and the best score per chunk is kept.
@@ -228,10 +257,12 @@ so follow-up questions like *"and in 2014?"* make sense without making the promp
   Tokens are estimated without a tokenizer: Khmer ≈ 1.2 tokens per character, other text ≈ 0.25.
   This caps how long the model spends *reading*, the slowest part on a CPU.
 
-**5. "I don't know" shortcut.** If no chunk survives, the answer is
-*"I don't know based on your documents."* (or its Khmer version) **without calling the LLM**.
+**5. Preventing premature "I don't know" (`agent/nodes/`, `agent/loop/`).**
+- In `rag` mode (or when no documents exist and web/math/code tools cannot act), if no chunk survives, the answer returns *"I don't know based on your documents."* **without calling the LLM**.
+- In `auto` or `agent` mode, if initial RAG returns nothing (or fast RAG starts outputting *"I don't know"* while recovery tools exist), the **Agent Harness** transitions into the **ReAct loop** (`reason -> tool_call -> observe`): it can broaden `rag_search`, reformulate the query, compute expressions via `calculator`, inspect code via `code_analyzer`, or optionally query `search_knowledge` (web fallback).
+- If all retrieval and tools still fail to find evidence, it honestly returns *"I don't know"* without inventing information.
 
-**6. Build the prompt** (`rag.build_messages`). The model receives:
+**6. Build the prompt** (`rag/prompts.py`). The model receives:
 - **System rules**: use only the CONTEXT; if it is not there, reply with the exact
   "I don't know" sentence; answer in the requested language; cite every fact as `[n]`;
   put code in fenced blocks copied exactly; never translate code.
@@ -266,28 +297,26 @@ small models otherwise describe code in words instead of showing it.
 - **Claude** (cloud): same prompt through the Anthropic API, streamed.
 
 **8. Stream to the browser.** The response is **NDJSON**, one JSON event per line, so
-text appears word by word:
+agent steps and answer tokens appear live:
 
 ```json
 {"type": "meta", "conversation_id": "3489…"}
+{"type": "step", "step": {"node": "retrieve", "stage": "retrieving", "mode": "rag", "detail": "Retrieved 2 passage(s) from documents."}}
 {"type": "token", "text": "អនុគមន៍"}
 {"type": "token", "text": "ក្នុង Python …"}
-{"type": "done", "answer": "…", "sources": [{"n": 2, "file_name": "2. Python.pdf", "location": "page 65", "score": 0.57, …}]}
+{"type": "done", "answer": "…", "sources": [{"n": 2, "source_type": "document", "file_name": "2. Python.pdf", "location": "page 65", "score": 0.57}], "agent_mode": "rag", "agent_steps": []}
 ```
 
-**9. Post-process** (`rag.select_cited`). The answer is scanned for `[n]` markers,
-ignoring anything inside code (`arr[1]` is code, not a citation). Only the sources the
-answer actually cites are kept, one per file and location. If it cited nothing, all
-retrieved sources are shown. An "I don't know" answer shows no sources.
+**9. Verify & post-process** (`agent/nodes/verify.py`, `rag/prompts.py`). `OutputValidator`
+checks grounding, removes out-of-range `[n]` markers, runs Khmer cleanup, and uses `select_cited`
+(ignoring brackets inside code like `arr[1]`) to keep only cited document, web, or tool sources.
 
-**10. Save.** The question, the answer and its sources are stored in SQLite, so the chat can
-be reopened, renamed, pinned, moved to a project and found with **Search**.
+**10. Save.** The question, answer, sources, `agent_mode`, and `agent_steps` are stored in SQLite,
+so reopened chats retain their mode badge, step trace, and citations.
 
-**11. Display** (`components/Chat.tsx`). The answer is rendered as light Markdown
-(paragraphs, lists, bold, inline code), **code blocks with editor-style syntax colours**
-(highlight.js) and their own Copy button, `[n]` citation badges, and a source list.
-Clicking a source opens the original file **at the cited place**: PDFs at `#page=N`,
-audio/video at `#t=seconds`.
+**11. Display** (`components/Chat.tsx`, `AgentSteps.tsx`, `SourceList.tsx`). The answer is
+rendered as light Markdown with syntax-highlighted code blocks, `[n]` citation badges,
+a collapsible agent trace, and clickable document/web/tool sources.
 
 ### Where the data lives
 
@@ -338,23 +367,45 @@ because Khmer text is slow to write on a CPU. With a GPU or the Claude API, answ
 LosRAG/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py          # FastAPI routes (upload, ask, chats, projects, search, settings)
-│   │   ├── rag.py           # retrieve → build prompt → generate, citations, token budget
+│   │   ├── main.py          # FastAPI entry point, lifespan, CORS, router registration
+│   │   ├── agent/           # Agentic RAG system
+│   │   │   ├── runtime.py   # Agent execution runtime (ask / ask_stream)
+│   │   │   ├── harness.py   # AgentHarness + OutputValidator
+│   │   │   ├── graph.py     # LangGraph-style StateGraph workflow
+│   │   │   ├── state.py     # Shared AgentState, ToolCall, ToolResult, TraceStep
+│   │   │   ├── prompts.py   # ReAct & grounded answer prompts
+│   │   │   ├── config.py    # AgentConfig loaded from Settings
+│   │   │   ├── loop/        # react.py, controller.py, stopping.py
+│   │   │   ├── tools/       # registry.py, executor.py, rag_tool.py, search_tool.py, calculator_tool.py, code_tool.py
+│   │   │   ├── nodes/       # planner.py, retrieve.py, tool_call.py, observe.py, answer.py, verify.py
+│   │   │   └── memory/      # context.py (ContextManager), conversation.py
+│   │   ├── routers/         # HTTP routes: status, settings, documents, chat, conversations, projects
+│   │   ├── rag/             # language detection, retrieval/budgeting, prompts/citations, pipeline
+│   │   ├── db/              # SQLite persistence: connection, documents, conversations, projects
+│   │   ├── loaders/         # pdf, docx, pptx, spreadsheet, txt/code, image (OCR), media (Whisper)
+│   │   ├── schemas.py       # Pydantic request/response schemas
 │   │   ├── llm.py           # Ollama / Claude providers (same interface, streaming)
+│   │   ├── ollama_client.py # shared Ollama client, error hints, server lifecycle
+│   │   ├── warmup.py        # background model warm-up
 │   │   ├── embeddings.py    # bge-m3 via Ollama
 │   │   ├── vectorstore.py   # ChromaDB search
 │   │   ├── chunker.py       # Khmer-safe recursive text splitter
 │   │   ├── ingest.py        # upload → load → chunk → embed → store (background)
-│   │   ├── db.py            # SQLite: documents, conversations, messages, projects
-│   │   ├── config.py        # settings from .env + model settings saved from the UI
-│   │   └── loaders/         # pdf, docx, pptx, spreadsheet, txt/code, image (OCR), media (Whisper)
-│   ├── tests/               # pytest suite (runs without Ollama)
-│   ├── scripts/             # terminal tools: index files, ask questions
+│   │   ├── khmer.py         # Khmer prompt style and post-generation cleanup
+│   │   └── config.py        # settings from .env + model settings saved from the UI
+│   ├── pyproject.toml       # project metadata, pytest and ruff configuration
+│   ├── tests/               # pytest suite (48 tests, runs without Ollama)
+│   ├── scripts/             # terminal tools: index files, ask questions, Khmer eval
 │   └── data/                # your uploads, vector DB and app.db (git-ignored)
-└── frontend/
-    ├── app/                 # pages: / (chat), /documents, /projects
-    ├── components/          # AppShell (sidebar), Chat, SearchDialog, SettingsDialog, …
-    └── lib/                 # API client, chat state, i18n (EN/KM), theme/preferences
+├── frontend/
+│   ├── app/                 # pages: / (chat), /documents, /projects
+│   ├── components/          # AppShell, Chat, AgentSteps, AnswerText, SourceList, SourcePicker, settings/, …
+│   └── lib/                 # API client, chat state, i18n + locales/ (EN/KM), theme/preferences
+├── docs/                    # architecture.md, agent-harness.md, tool-calling.md, react-loop.md
+├── AGENTS.md                # contributor & agent coding guide
+├── architecture.svg
+├── README.md
+└── DEPLOYMENT.md
 ```
 
 ---
@@ -453,6 +504,11 @@ and take priority over `.env`.
 | `CONTEXT_TOKEN_BUDGET` | `1500` | Max document text per answer. Lower = faster |
 | `HISTORY_TURNS` / `HISTORY_TOKEN_BUDGET` | `3` / `500` | How much chat history is sent |
 | `LLM_TEMPERATURE` / `LLM_MAX_TOKENS` | `0.2` / `1024` | Creativity / max answer length |
+| `AGENT_ENABLED` | `true` | Enable Agent Harness + ReAct loop fallback |
+| `AGENT_MAX_ITERATIONS` | `6` | Maximum ReAct tool iterations per request (`1–8`) |
+| `AGENT_TOOL_TIMEOUT_S` / `AGENT_TOTAL_TIMEOUT_S` | `15` / `200` | Per-tool and total agent loop timeouts (seconds) |
+| `AGENT_MAX_TOOL_OUTPUT` | `4000` | Maximum characters kept from one tool output |
+| `AGENT_WEB_SEARCH` / `AGENT_WEB_MAX_RESULTS` | `true` / `4` | Allow `search_knowledge` public web fallback and max results |
 | `OLLAMA_KEEP_ALIVE` | `60m` | Keep models in memory between questions |
 | `WARMUP` | `true` | Load models when the server starts |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `800` / `120` | Chunk size in characters (re-upload after changing) |
@@ -469,8 +525,8 @@ and take priority over `.env`.
 | GET | `/documents`, `/documents/{id}` | List documents / one document with status and chunk count |
 | GET | `/documents/{id}/file` | Original file (used to open citations) |
 | DELETE | `/documents/{id}` | Delete a document, its file and all its chunks |
-| POST | `/ask` | `{question, conversation_id?, project_id?, doc_ids?, answer_lang?, top_k?}` → `{answer, sources[], conversation_id}` |
-| POST | `/ask/stream` | Same, streamed as NDJSON events: `meta`, `token`, `done`, `error` |
+| POST | `/ask` | `{question, conversation_id?, project_id?, doc_ids?, answer_lang?, top_k?, agent_mode?, web_search?}` → `{answer, sources[], conversation_id, agent_mode, agent_steps[]}` |
+| POST | `/ask/stream` | Same, streamed as NDJSON events: `meta`, `step`, `token`, `done`, `error` |
 | GET | `/conversations[?project_id=]` | List chats (optionally one project's) |
 | GET / PATCH / DELETE | `/conversations/{id}` | Read a chat / rename, pin, move to project / delete |
 | GET | `/search?q=` | Search chats by title and message text |
@@ -485,7 +541,7 @@ and take priority over `.env`.
 
 ```bash
 cd backend && source .venv/bin/activate
-python -m pytest -q                       # 31 automated tests, no Ollama needed
+python -m pytest -q                       # 48 automated tests, no Ollama needed
 python -m scripts.index_files samples/*.txt samples/*.pdf
 python -m scripts.index_files --search "តើរាជធានីរបស់កម្ពុជាគឺអ្វី?"
 python -m scripts.ask                     # chat in the terminal
@@ -530,7 +586,7 @@ A suggested flow to show LosRAG in about 4–6 minutes:
 - **Speed on CPU**: a 4B model is near the limit of a laptop CPU. A working NVIDIA GPU or
   `LLM_PROVIDER=claude` makes answers several times faster.
 - **Khmer quality**: small local models write weaker Khmer than large cloud models.
-- **Only your documents**: it is not a general chatbot. Questions outside your files get "I don't know".
+- **Only your documents (unless Agent Web fallback is enabled)**: questions outside your files use public web fallback only if `AGENT_WEB_SEARCH=true` and Web is toggled on; otherwise they return "I don't know".
 - **Khmer OCR** (Tesseract) makes small spelling mistakes; digital PDFs work far better than scans.
 - **Legacy Khmer fonts** (Limon etc.) in old PDFs are not real Unicode and come out garbled.
 - **Khmer audio**: use `WHISPER_MODEL=large-v3` for better transcripts (slow on CPU).
